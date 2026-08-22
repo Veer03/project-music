@@ -1,6 +1,6 @@
 {
   "name": "audiofy",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "Download quality audio/music from YouTube straight from your terminal",
   "type": "module",
   "license": "MIT",
