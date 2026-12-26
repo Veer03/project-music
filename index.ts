@@ -30,8 +30,8 @@ function showLogo(): void {
       (line, index) => line + (dotLines[index] || ""),
     );
 
-    process.stdout.moveCursor(0, -welcomeLines.length);
-    process.stdout.clearScreenDown();
+    process.stdout.moveCursor?.(0, -welcomeLines.length);
+    process.stdout.clearScreenDown?.();
     console.log(chalk.blue.bold(currentLines.join("\n")));
   }
 
