@@ -90,7 +90,7 @@ if (options.quality && ["0", "5", "9"].includes(options.quality)) {
 // ── FLAG-BASED MODE ───────────────────────────────────────
 
 async function runFlagMode(): Promise<void> {
-  if (options.noLogo !== false) {
+  if (options.logo) {
     showLogo();
   }
 
@@ -264,9 +264,7 @@ async function handleYoutubePlaylist(): Promise<void> {
 // ── START ─────────────────────────────────────────────────
 
 async function runInteractive(): Promise<void> {
-  if (options.noLogo !== false) {
-    // skip logo
-  } else {
+  if (options.logo) {
     showLogo();
   }
   await mainMenu();
