@@ -1,5 +1,4 @@
 import { spawn } from "child_process";
-import { exec } from "child_process";
 import ffmpegPath from "ffmpeg-static";
 import cliProgress from "cli-progress";
 import chalk from "chalk";
@@ -7,10 +6,14 @@ import ora from "ora";
 import os from "os";
 import inquirer from "inquirer";
 import { getConfig } from "./config.js";
-import { ytDlpPath } from "./setup.js"; // always use the right path
+import { ytDlpPath } from "./setup.js";
 
-export async function downloadSong(song, silent = false) {
-  // spinner while searching — hidden if called from playlist (silent = true)
+export interface DownloadResult {
+  success: boolean;
+  filePath?: string;
+}
+
+export async function downloadSong(song: string, silent = false): Promise<void> {
   const spinner = silent
     ? null
     : ora({
@@ -19,7 +22,6 @@ export async function downloadSong(song, silent = false) {
       }).start();
 
   return new Promise((resolve, reject) => {
-    // progress bar for download — hidden in silent mode
     const bar = new cliProgress.SingleBar({
       format: chalk.magenta(
         "  Downloading |{bar}| {percentage}% | {eta}s remaining",
@@ -29,11 +31,10 @@ export async function downloadSong(song, silent = false) {
       hideCursor: true,
     });
 
-    // get save location and quality from config
     const { outputDir, quality } = getConfig();
 
     let barStarted = false;
-    let songPath = null; // will capture actual saved file path
+    let songPath: string | null = null;
 
     const dl = spawn(ytDlpPath, [
       `ytsearch1:${song}`,
@@ -48,18 +49,16 @@ export async function downloadSong(song, silent = false) {
       `${outputDir}/%(title)s.mp3`,
       "--no-playlist",
       "--ffmpeg-location",
-      ffmpegPath,
+      ffmpegPath as unknown as string,
     ]);
 
-    dl.stdout.on("data", (data) => {
+    dl.stdout.on("data", (data: Buffer) => {
       const line = data.toString();
 
-      // capture the actual saved file path from yt-dlp output
       if (line.includes("[ExtractAudio] Destination:")) {
         songPath = line.split("Destination:")[1].trim();
       }
 
-      // switch from spinner to progress bar on first download line — only if not silent
       if (
         line.includes("[download]") &&
         line.includes("%") &&
@@ -77,7 +76,11 @@ export async function downloadSong(song, silent = false) {
       }
     });
 
-    dl.on("close", async (code) => {
+    dl.stderr.on("data", () => {
+      // stderr may contain progress info; ignore unless needed
+    });
+
+    dl.on("close", async (code: number | null) => {
       if (barStarted) {
         bar.update(100);
         bar.stop();
@@ -89,7 +92,6 @@ export async function downloadSong(song, silent = false) {
         if (!silent) {
           console.log(chalk.green(`\n  ✅ Saved to music folder!\n`));
 
-          // ask user if they want to play the song — only for single downloads
           const { play } = await inquirer.prompt([
             {
               type: "confirm",
@@ -100,24 +102,43 @@ export async function downloadSong(song, silent = false) {
           ]);
 
           if (play && songPath) {
-            const isWindows = os.platform() === "win32";
-            const isMac = os.platform() === "darwin";
-            // open with default media player based on OS
-            const cmd = isWindows
-              ? `start "" "${songPath}"`
-              : isMac
-                ? `open "${songPath}"`
-                : `xdg-open "${songPath}"`; // linux
-
-            exec(cmd);
+            await openFile(songPath);
             console.log(chalk.magenta(`\n  🎵 Playing: ${songPath}\n`));
           }
         }
         resolve();
       } else {
         if (!silent) console.log(chalk.red("\n  ❌ Failed!\n"));
-        reject();
+        reject(new Error(`Download failed with code ${code}`));
       }
     });
+
+    dl.on("error", (err: Error) => {
+      if (spinner) spinner.stop();
+      if (!silent) console.log(chalk.red("\n  ❌ Failed!\n"));
+      reject(err);
+    });
   });
+}
+
+async function openFile(filePath: string): Promise<void> {
+  const platform = os.platform();
+
+  if (platform === "win32") {
+    // `start` is a cmd.exe builtin; use cmd /c with argument array to avoid shell injection
+    spawn("cmd", ["/c", "start", "", "", filePath], {
+      stdio: "ignore",
+      detached: true,
+    }).unref();
+  } else if (platform === "darwin") {
+    spawn("open", [filePath], {
+      stdio: "ignore",
+      detached: true,
+    }).unref();
+  } else {
+    spawn("xdg-open", [filePath], {
+      stdio: "ignore",
+      detached: true,
+    }).unref();
+  }
 }

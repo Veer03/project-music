@@ -15,11 +15,9 @@ import os from "os";
 
 const execFileAsync = promisify(execFile);
 
-// save yt-dlp in user home directory — always has write permissions
 const homeDir = os.homedir();
 const ytDlpDir = path.join(homeDir, ".audiofy");
 
-// detect OS — win32 = all windows (32 and 64 bit), anything else = mac/linux
 const isWindows = os.platform() === "win32";
 const ytDlpFile = isWindows ? "yt-dlp.exe" : "yt-dlp";
 const ytDlpUrl = isWindows
@@ -28,36 +26,37 @@ const ytDlpUrl = isWindows
 
 export const ytDlpPath = path.join(ytDlpDir, ytDlpFile);
 
-// small metadata file to track when we last checked for updates —
-// keeps this module self-contained instead of depending on config.js
 const metaPath = path.join(ytDlpDir, "meta.json");
-const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000; // once a day
+const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
 
-function readMeta() {
+interface MetaData {
+  lastUpdateCheck?: number;
+}
+
+function readMeta(): MetaData {
   if (!existsSync(metaPath)) return {};
   try {
     return JSON.parse(readFileSync(metaPath, "utf8"));
   } catch {
-    return {}; // corrupt/missing file — just treat as no history
+    return {};
   }
 }
 
-function writeMeta(meta) {
+function writeMeta(meta: MetaData): void {
   try {
     writeFileSync(metaPath, JSON.stringify(meta, null, 2));
   } catch {
-    // non-critical — if this fails we just re-check next run
+    // non-critical
   }
 }
 
-// downloads (or re-downloads) the yt-dlp binary, following github's redirect
-function downloadBinary(url) {
+function downloadBinary(url: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const download = (url) => {
+    const download = (downloadUrl: string) => {
       https
-        .get(url, (res) => {
+        .get(downloadUrl, (res) => {
           if (res.statusCode === 301 || res.statusCode === 302) {
-            download(res.headers.location);
+            download(res.headers.location as string);
             return;
           }
 
@@ -65,7 +64,7 @@ function downloadBinary(url) {
           res.pipe(file);
 
           file.on("finish", () => {
-            chmodSync(ytDlpPath, 0o755); // make executable on mac/linux
+            chmodSync(ytDlpPath, 0o755);
             resolve();
           });
 
@@ -78,20 +77,19 @@ function downloadBinary(url) {
   });
 }
 
-// fetches the latest release tag name from github's API (e.g. "2025.08.11")
-function fetchLatestTag() {
+function fetchLatestTag(): Promise<string> {
   return new Promise((resolve, reject) => {
     https
       .get(
         "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest",
-        { headers: { "User-Agent": "audiofy-cli" } }, // github requires a UA header
+        { headers: { "User-Agent": "audiofy-cli" } },
         (res) => {
           let data = "";
-          res.on("data", (chunk) => (data += chunk));
+          res.on("data", (chunk: string) => (data += chunk));
           res.on("end", () => {
             try {
               const json = JSON.parse(data);
-              resolve(json.tag_name);
+              resolve(json.tag_name as string);
             } catch (err) {
               reject(err);
             }
@@ -102,23 +100,20 @@ function fetchLatestTag() {
   });
 }
 
-// gets the version string reported by the local binary, e.g. "2025.06.09"
-async function getLocalVersion() {
+async function getLocalVersion(): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync(ytDlpPath, ["--version"]);
     return stdout.trim();
   } catch {
-    return null; // binary missing/corrupt/unreadable
+    return null;
   }
 }
 
-export async function ensureYtDlp() {
-  // check if already exists AND is not 0MB (corrupt)
+export async function ensureYtDlp(): Promise<string> {
   const alreadyInstalled =
     existsSync(ytDlpPath) && statSync(ytDlpPath).size > 0;
 
   if (!alreadyInstalled) {
-    // create .audiofy folder in home dir if it doesnt exist
     if (!existsSync(ytDlpDir)) {
       mkdirSync(ytDlpDir, { recursive: true });
     }
@@ -131,14 +126,11 @@ export async function ensureYtDlp() {
     return ytDlpPath;
   }
 
-  // already installed — check for updates, but only once a day
   await maybeUpdateYtDlp();
   return ytDlpPath;
 }
 
-// checks github for a newer yt-dlp release and silently updates if needed.
-// never throws — a failed check should never break the actual download flow.
-export async function maybeUpdateYtDlp() {
+export async function maybeUpdateYtDlp(): Promise<void> {
   const meta = readMeta();
   const now = Date.now();
 
@@ -146,7 +138,7 @@ export async function maybeUpdateYtDlp() {
     meta.lastUpdateCheck &&
     now - meta.lastUpdateCheck < UPDATE_CHECK_INTERVAL
   ) {
-    return; // checked recently, skip
+    return;
   }
 
   try {
@@ -155,10 +147,9 @@ export async function maybeUpdateYtDlp() {
       fetchLatestTag(),
     ]);
 
-    // record the check regardless of outcome, so we don't re-check until tomorrow
     writeMeta({ ...meta, lastUpdateCheck: now });
 
-    if (!localVersion || !latestTag) return; // couldn't determine — skip silently
+    if (!localVersion || !latestTag) return;
 
     if (localVersion !== latestTag) {
       console.log(`⬆️  Updating yt-dlp (${localVersion} → ${latestTag})...`);
@@ -166,6 +157,6 @@ export async function maybeUpdateYtDlp() {
       console.log("✅ yt-dlp updated!\n");
     }
   } catch {
-    // network hiccup, rate limit, etc — fail silently, don't block the CLI
+    // fail silently
   }
 }

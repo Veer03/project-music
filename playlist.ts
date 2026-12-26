@@ -4,32 +4,36 @@ import chalk from "chalk";
 import { spawn, execSync } from "child_process";
 import ffmpegPath from "ffmpeg-static";
 import ora from "ora";
-import { ytDlpPath } from "./setup.js"; // always use the right path
+import { ytDlpPath } from "./setup.js";
 
-// ── SHARED UI ─────────────────────────────────────────────
-// this runs the same UI for both list and yt playlist
-// spinner per song + summary at end — no bar to avoid conflicts
-async function downloadWithUI(songs, downloadFn) {
+export interface PlaylistResult {
+  total: number;
+  completed: number;
+  failed: string[];
+}
+
+async function downloadWithUI(
+  songs: string[],
+  downloadFn: (song: string, silent: boolean) => Promise<void>,
+): Promise<PlaylistResult> {
   const total = songs.length;
-  let failed = [];
+  const failed: string[] = [];
 
   for (let i = 0; i < songs.length; i++) {
-    // spinner for each song
     const spinner = ora({
       text: chalk.yellow(`[${i + 1}/${total}] Downloading: ${songs[i]}...`),
       color: "magenta",
     }).start();
 
     try {
-      await downloadFn(songs[i], true); // pass true to silent individual spinners
+      await downloadFn(songs[i], true);
       spinner.succeed(chalk.green(`[${i + 1}/${total}] ✅ ${songs[i]}`));
     } catch {
       spinner.fail(chalk.red(`[${i + 1}/${total}] ❌ ${songs[i]}`));
-      failed.push(songs[i]); // track failed songs
+      failed.push(songs[i]);
     }
   }
 
-  // final summary
   console.log(
     chalk.green(`\n  ✅ ${total - failed.length}/${total} songs downloaded!`),
   );
@@ -38,52 +42,64 @@ async function downloadWithUI(songs, downloadFn) {
   } else {
     console.log();
   }
+
+  return { total, completed: total - failed.length, failed };
 }
 
-// ── LIST PLAYLIST ─────────────────────────────────────────
-// user pastes comma or newline separated song names
-export async function downloadList(input) {
-  // split by comma or newline, clean up spaces
+export async function downloadList(input: string): Promise<void> {
   const songs = input
     .split(/[,\n]/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
 
+  if (songs.length === 0) {
+    console.log(chalk.yellow("\n  No songs found in input.\n"));
+    return;
+  }
+
   console.log(chalk.cyan(`\n  Found ${songs.length} songs!\n`));
 
-  // use shared UI — pass downloadSong as the download function
   await downloadWithUI(songs, downloadSong);
 }
 
-// ── YOUTUBE PLAYLIST ──────────────────────────────────────
-// user pastes a youtube playlist URL, we fetch titles first then download
-export async function downloadYoutubePlaylist(url) {
-  const { outputDir } = getConfig();
+export async function downloadYoutubePlaylist(url: string): Promise<void> {
+  const { outputDir, quality } = getConfig();
 
   console.log(chalk.cyan("\n  Fetching playlist info...\n"));
 
-  // get all song titles from playlist first before downloading
-  const titles = execSync(
-    `"${ytDlpPath}" --flat-playlist --print title --js-runtimes node "${url}"`,
-    { encoding: "utf8" },
-  )
-    .trim()
-    .split("\n")
-    .filter((s) => s.length > 0);
+  let titles: string[];
+  try {
+    const output = execSync(
+      `"${ytDlpPath}" --flat-playlist --print title --js-runtimes node "${url}"`,
+      { encoding: "utf8", maxBuffer: 50 * 1024 * 1024 },
+    );
+    titles = output
+      .trim()
+      .split("\n")
+      .filter((s) => s.length > 0);
+  } catch (err) {
+    console.log(
+      chalk.red(`\n  ❌ Failed to fetch playlist info: ${(err as Error).message}\n`),
+    );
+    return;
+  }
+
+  if (titles.length === 0) {
+    console.log(chalk.yellow("\n  No songs found in playlist.\n"));
+    return;
+  }
 
   console.log(chalk.cyan(`  Found ${titles.length} songs!\n`));
 
   const total = titles.length;
   let completed = 0;
 
-  // one spinner that updates text as each song downloads
   const spinner = ora({
     text: chalk.yellow(`[1/${total}] Starting...`),
     color: "magenta",
   }).start();
 
   const dl = spawn(ytDlpPath, [
-    // use ytDlpPath from setup.js
     url,
     "--js-runtimes",
     "node",
@@ -91,21 +107,20 @@ export async function downloadYoutubePlaylist(url) {
     "--audio-format",
     "mp3",
     "--audio-quality",
-    getConfig().quality,
+    quality,
     "-o",
     `${outputDir}/%(title)s.mp3`,
     "--ffmpeg-location",
-    ffmpegPath,
+    ffmpegPath as unknown as string,
   ]);
 
-  dl.stdout.on("data", (data) => {
+  dl.stdout.on("data", (data: Buffer) => {
     const line = data.toString();
 
-    // update spinner when new song starts
     if (line.includes("[download] Downloading item")) {
       const match = line.match(/item (\d+) of (\d+)/);
       if (match) {
-        const current = parseInt(match[1]);
+        const current = parseInt(match[1], 10);
         completed = current;
         spinner.text = chalk.yellow(
           `[${current}/${total}] Downloading song ${current}...`,
@@ -114,16 +129,15 @@ export async function downloadYoutubePlaylist(url) {
     }
   });
 
-  dl.stderr.on("data", (data) => {
+  dl.stderr.on("data", (data: Buffer) => {
     const line = data.toString();
-    // show percentage in spinner text so user knows its alive
     if (line.includes("%")) {
       spinner.text = chalk.yellow(`[${completed}/${total}] ${line.trim()}`);
     }
   });
 
-  return new Promise((resolve, reject) => {
-    dl.on("close", (code) => {
+  return new Promise<void>((resolve, reject) => {
+    dl.on("close", (code: number | null) => {
       spinner.stop();
 
       if (code === 0) {
@@ -131,8 +145,14 @@ export async function downloadYoutubePlaylist(url) {
         resolve();
       } else {
         console.log(chalk.red("\n  ❌ Failed!\n"));
-        reject();
+        reject(new Error(`Playlist download failed with code ${code}`));
       }
+    });
+
+    dl.on("error", (err: Error) => {
+      spinner.stop();
+      console.log(chalk.red("\n  ❌ Failed!\n"));
+      reject(err);
     });
   });
 }

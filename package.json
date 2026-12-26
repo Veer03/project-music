@@ -1,6 +1,6 @@
 {
   "name": "audiofy",
-  "version": "1.2.3",
+  "version": "2.0.0",
   "description": "Download quality audio/music from YouTube straight from your terminal",
   "type": "module",
   "license": "MIT",
@@ -11,18 +11,69 @@
     "cli",
     "mp3",
     "audio",
-    "terminal"
+    "terminal",
+    "cli-tool",
+    "yt-dlp",
+    "ffmpeg",
+    "youtube-downloader"
+  ],
+  "files": [
+    "dist",
+    "!dist/*.test.*",
+    "!dist/*.test.js.map",
+    "readme.md",
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "bin": {
-    "audiofy": "index.js"
+    "audiofy": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "preferGlobal": true,
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/veerp/audiofy"
+  },
+  "bugs": {
+    "url": "https://github.com/veerp/audiofy/issues"
+  },
+  "homepage": "https://github.com/veerp/audiofy#readme",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build",
+    "dev": "tsx index.ts"
   },
   "dependencies": {
     "boxen": "^8.0.1",
     "chalk": "^4.1.2",
     "cli-progress": "^3.12.0",
+    "commander": "^12.0.0",
     "ffmpeg-static": "^5.3.0",
     "figlet": "^1.11.0",
     "inquirer": "^8.2.7",
     "ora": "^9.4.0"
+  },
+  "devDependencies": {
+    "@types/cli-progress": "^3.11.6",
+    "@types/inquirer": "^9.0.10",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^9.0.0",
+    "prettier": "^3.0.0",
+    "tsx": "^4.0.0",
+    "typescript": "^5.0.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^2.0.0"
   }
 }

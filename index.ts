@@ -4,10 +4,12 @@ import chalk from "chalk";
 import figlet from "figlet";
 import boxen from "boxen";
 import inquirer from "inquirer";
-import { downloadSong } from "./download.js"; // the real download logic
+import { Command } from "commander";
+import { downloadSong } from "./download.js";
 import { getConfig, saveConfig } from "./config.js";
 import { downloadList, downloadYoutubePlaylist } from "./playlist.js";
 import { ensureYtDlp } from "./setup.js";
+
 await ensureYtDlp();
 
 // ── LOGO ──────────────────────────────────────────────────
@@ -18,45 +20,97 @@ const welcomeLines = figlet
 
 const dotLines = figlet.textSync(" .", { font: "Slant" }).split("\n");
 
-console.log(chalk.blue.bold(welcomeLines.join("\n")));
+function showLogo(): void {
+  console.log(chalk.blue.bold(welcomeLines.join("\n")));
 
-let currentLines = [...welcomeLines];
+  let currentLines = [...welcomeLines];
 
-for (let i = 0; i < 3; i++) {
-  await new Promise((resolve) => setTimeout(resolve, 500)); // wait 500ms
+  for (let i = 0; i < 3; i++) {
+    currentLines = currentLines.map(
+      (line, index) => line + (dotLines[index] || ""),
+    );
 
-  // stitch the dot onto each row horizontally
-  currentLines = currentLines.map(
-    (line, index) => line + (dotLines[index] || ""),
+    process.stdout.moveCursor(0, -welcomeLines.length);
+    process.stdout.clearScreenDown();
+    console.log(chalk.blue.bold(currentLines.join("\n")));
+  }
+
+  const logo = figlet.textSync("  Audiofy  !", { font: "Larry 3D" });
+  console.log(chalk.magenta.bold(logo));
+
+  const tagline = boxen(
+    chalk.white("  🎵  Your Audio. Your terminal. Your rules."),
+    {
+      padding: 0.7,
+      margin: 0,
+      borderStyle: "arrow",
+      borderColor: "magenta",
+    },
   );
-
-  // move cursor back up to top of the text block
-  process.stdout.moveCursor(0, -welcomeLines.length);
-  // clear everything below cursor
-  process.stdout.clearScreenDown();
-  // redraw with new dot added
-  console.log(chalk.blue.bold(currentLines.join("\n")));
+  console.log(tagline);
 }
 
-const logo = figlet.textSync("  Audiofy  !", { font: "Larry 3D" });
-await new Promise((resolve) => setTimeout(resolve, 500)); // small delay for effect
-console.log(chalk.magenta.bold(logo));
+// ── CLI FLAGS ─────────────────────────────────────────────
 
-// ── TAGLINE
-const tagline = boxen(
-  chalk.white("  🎵  Your Audio. Your terminal. Your rules."),
-  {
-    padding: 0.7,
-    margin: 0,
-    borderStyle: "arrow", // arrow style border
-    borderColor: "magenta",
-  },
-);
-console.log(tagline);
+const program = new Command();
 
-// ── MAIN MENU
-// this function shows the main menu and handles what user picks
-async function mainMenu() {
+program
+  .name("audiofy")
+  .description("Download quality audio/music from YouTube straight from your terminal")
+  .version("2.0.0")
+  .option(
+    "-s, --song <name>",
+    "Download a single song by name (e.g. 'artist - song title')",
+  )
+  .option(
+    "-u, --url <url>",
+    "Download a YouTube playlist by URL",
+  )
+  .option(
+    "-o, --output <dir>",
+    "Set the save directory for downloaded audio",
+  )
+  .option(
+    "-q, --quality <level>",
+    "Audio quality: 0 = 320k (best), 5 = 192k (good), 9 = 128k (small)",
+  )
+  .option("--no-logo", "Skip the startup animation")
+  .parse(process.argv);
+
+const options = program.opts();
+
+// Apply config overrides from flags
+if (options.output) {
+  saveConfig({ outputDir: options.output });
+}
+if (options.quality && ["0", "5", "9"].includes(options.quality)) {
+  saveConfig({ quality: options.quality as "0" | "5" | "9" });
+}
+
+// ── FLAG-BASED MODE ───────────────────────────────────────
+
+async function runFlagMode(): Promise<void> {
+  if (options.noLogo !== false) {
+    showLogo();
+  }
+
+  if (options.song) {
+    await downloadSong(options.song);
+    return;
+  }
+
+  if (options.url) {
+    await downloadYoutubePlaylist(options.url);
+    return;
+  }
+
+  // No valid flag, fall through to interactive
+  await runInteractive();
+}
+
+// ── INTERACTIVE MODE ──────────────────────────────────────
+
+async function mainMenu(): Promise<void> {
   const { action } = await inquirer.prompt([
     {
       type: "list",
@@ -73,17 +127,15 @@ async function mainMenu() {
 
   if (action === "exit") {
     console.log(chalk.magentaBright.italic("\n  later!, captain:) \n"));
-    process.exit(0); // exit the app
+    process.exit(0);
   }
 
-  // route to correct handler based on what user picked
   if (action === "song") await handleDownload();
   if (action === "playlist") await handlePlaylist();
   if (action === "settings") await handleSettings();
 }
 
-//--handle settings----------------------------------------
-async function handleSettings() {
+async function handleSettings(): Promise<void> {
   const { option } = await inquirer.prompt([
     {
       type: "list",
@@ -109,7 +161,7 @@ async function handleSettings() {
         name: "outputDir",
         message: chalk.cyan("Enter new save location:"),
         default: getConfig().outputDir,
-        validate: (input) => {
+        validate: (input: string) => {
           if (!fs.existsSync(input)) {
             return `Path does not exist: ${input}`;
           }
@@ -118,8 +170,9 @@ async function handleSettings() {
       },
     ]);
 
-    saveConfig({ ...getConfig(), outputDir }); // keeps quality    console.log(chalk.green(`\n  ✅ Saved to: ${outputDir}\n`));
-    await handleSettings(); // go back to settings after saving
+    saveConfig({ ...getConfig(), outputDir });
+    console.log(chalk.green(`\n  ✅ Saved to: ${outputDir}\n`));
+    await handleSettings();
   }
 
   if (option === "quality") {
@@ -142,27 +195,22 @@ async function handleSettings() {
   }
 }
 
-// ── HANDLE DOWNLOAD per txt───────────────────────────────────────
-// asks user for song name then calls the real download function
-async function handleDownload() {
+async function handleDownload(): Promise<void> {
   const { songName } = await inquirer.prompt([
     {
-      type: "input", // text input
+      type: "input",
       name: "songName",
       message: chalk.cyan("Enter song name + artist:"),
-      validate: (input) => input.length > 0 || "Please enter a song name", // cant be empty
+      validate: (input: string) =>
+        input.length > 0 || "Please enter a song name",
     },
   ]);
 
-  // call the real download logic from download.js
   await downloadSong(songName);
-
-  // go back to main menu after download
   await mainMenu();
 }
 
-//--handle playlist download----------------------------------------
-async function handlePlaylist() {
+async function handlePlaylist(): Promise<void> {
   const { method } = await inquirer.prompt([
     {
       type: "list",
@@ -176,46 +224,67 @@ async function handlePlaylist() {
     },
   ]);
 
-  if (method === "back") await mainMenu();
+  if (method === "back") {
+    await mainMenu();
+    return;
+  }
   if (method === "list") await handleList();
   if (method === "url") await handleYoutubePlaylist();
 }
 
-//--handle song list----------------------------------------
-// user pastes comma or newline separated song names
-async function handleList() {
+async function handleList(): Promise<void> {
   const { input } = await inquirer.prompt([
     {
       type: "input",
       name: "input",
       message: chalk.cyan("Paste songs (comma or newline separated):"),
-      validate: (i) => i.length > 0 || "Please enter at least one song",
+      validate: (i: string) => i.length > 0 || "Please enter at least one song",
     },
   ]);
 
-  // downloadList splits and downloads one by one
   await downloadList(input);
   await mainMenu();
 }
 
-//--handle youtube playlist---------------------------------
-// user pastes a youtube playlist URL and we download all songs
-async function handleYoutubePlaylist() {
+async function handleYoutubePlaylist(): Promise<void> {
   const { url } = await inquirer.prompt([
     {
       type: "input",
       name: "url",
       message: chalk.cyan("Paste YouTube playlist URL:"),
-      validate: (i) =>
+      validate: (i: string) =>
         i.includes("youtube.com") || "Please enter a valid YouTube URL",
     },
   ]);
 
-  // downloadYoutubePlaylist handles the rest
   await downloadYoutubePlaylist(url);
   await mainMenu();
 }
 
 // ── START ─────────────────────────────────────────────────
-// kick everything off
-mainMenu();
+
+async function runInteractive(): Promise<void> {
+  if (options.noLogo !== false) {
+    // skip logo
+  } else {
+    showLogo();
+  }
+  await mainMenu();
+}
+
+function hasFlags(): boolean {
+  return Boolean(options.song || options.url || options.output || options.quality);
+}
+
+async function main(): Promise<void> {
+  if (hasFlags()) {
+    await runFlagMode();
+  } else {
+    await runInteractive();
+  }
+}
+
+main().catch((err: Error) => {
+  console.error(chalk.red(`\n  ❌ ${err.message}\n`));
+  process.exit(1);
+});
